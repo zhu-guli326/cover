@@ -4,8 +4,11 @@ import { REFERENCES } from './data/references';
 import { downloadFile } from './lib/download';
 import { buildPrompt } from './lib/prompt';
 
-/** 固定自画像：换照片时替换 public/portrait/me.jpg */
-const PORTRAIT_SRC = './portrait/me.jpg';
+/** 固定的本人照片：换照片时替换 public/portrait/ 里的同名文件 */
+const PORTRAITS = [
+  { src: './portrait/me.jpg', label: '图2 我', fileName: '图2_我的照片.jpg' },
+  { src: './portrait/me-2.jpg', label: '图3 我的正脸', fileName: '图3_我的正脸.jpg' },
+];
 const TITLE_KEY = 'cover-title';
 
 function readTitle(): string {
@@ -105,16 +108,18 @@ export default function App() {
             <img src={reference.src} alt={reference.title} />
             <button type="button" onClick={() => void save(reference.src, reference.fileName)}>
               <Download size={15} />
-              图1 参考封面
+              图1 参考
             </button>
           </figure>
-          <figure>
-            <img src={PORTRAIT_SRC} alt="我的照片" className="me" />
-            <button type="button" onClick={() => void save(PORTRAIT_SRC, '图2_我的照片.jpg')}>
-              <Download size={15} />
-              图2 我的照片
-            </button>
-          </figure>
+          {PORTRAITS.map((photo) => (
+            <figure key={photo.src}>
+              <img src={photo.src} alt={photo.label} className="me" />
+              <button type="button" onClick={() => void save(photo.src, photo.fileName)}>
+                <Download size={15} />
+                {photo.label}
+              </button>
+            </figure>
+          ))}
         </div>
 
         <label htmlFor="prompt">提示词</label>
@@ -124,7 +129,7 @@ export default function App() {
           {copied ? <Check size={18} /> : <Copy size={18} />}
           {copied ? '已复制' : '复制提示词'}
         </button>
-        <p role="status">{message || '把提示词和上面两张图一起发给生图工具'}</p>
+        <p role="status">{message || '把提示词和上面三张图一起发给生图工具'}</p>
       </aside>
     </div>
   );
