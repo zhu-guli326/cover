@@ -22,7 +22,8 @@ import {
   setFont,
   withAlpha,
 } from './draw';
-import { FONT_ANTON, FONT_DISPLAY, FONT_SANS, FONT_SERIF } from './fonts';
+import { getPortrait, isPortraitPhoto } from '../lib/portrait';
+import { FONT_SANS, FONT_SERIF } from './fonts';
 
 function getImageSettings(state: CoverState): ImageSettings {
   return {
@@ -43,8 +44,231 @@ function getDisplayText(state: CoverState) {
   };
 }
 
+/** 人物出镜：固定自画像在前，标题在头顶。底图换成别的图片时，图片当背景 */
+function drawPerson(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, image: HTMLImageElement | null) {
+  const { title, subtitle, kicker, author } = getDisplayText(state);
+  const black = '#0A0A0B';
+  const onPhoto = Boolean(image) && !isPortraitPhoto(image);
+
+  ctx.fillStyle = p.bg;
+  ctx.fillRect(0, 0, W, H);
+  if (onPhoto) {
+    drawCoverImage(ctx, image, { x: 0, y: 0, w: W, h: H }, getImageSettings(state));
+    drawGradient(ctx, 0, 0, 0, 900, [
+      [0, 'rgba(10, 10, 11, 0.62)'],
+      [1, 'rgba(10, 10, 11, 0)'],
+    ]);
+  } else {
+    ctx.fillStyle = withAlpha(p.ink, 0.12);
+    for (let y = 27; y < H; y += 54) {
+      for (let x = 27; x < W; x += 54) {
+        ctx.beginPath();
+        ctx.arc(x, y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  }
+
+  // 角标
+  const kickerFit = fitSingleLine(ctx, kicker.toUpperCase(), {
+    maxWidth: 1000, maxSize: 42, minSize: 28, weight: 900, family: FONT_SANS, tracking: 2,
+  });
+  setFont(ctx, 900, kickerFit.size, FONT_SANS, { tracking: 2 });
+  ctx.fillStyle = onPhoto ? '#FFFFFF' : p.ink;
+  drawLine(ctx, kickerFit.text, W / 2, 84, 'center');
+
+  // 标题：高度固定在头顶以上，行数多时字号自动变小
+  const rows = titleLines(title);
+  const titleFit = fitText(ctx, title, {
+    maxWidth: 1060, maxLines: rows, maxSize: rows === 3 ? 124 : 190, minSize: 72,
+    weight: 900, family: FONT_SANS, lineHeight: 1.24, tracking: 0,
+  });
+  setFont(ctx, 900, titleFit.size, FONT_SANS);
+  titleFit.lines.forEach((line, index) => {
+    ctx.save();
+    ctx.translate(W / 2, 128 + titleFit.lineHeight * (index + 0.5));
+    if (index === titleFit.lines.length - 1) {
+      const blockW = Math.min(ctx.measureText(line).width + titleFit.size * 0.36, W - 48);
+      const blockH = titleFit.size * 1.16;
+      ctx.rotate((-1.5 * Math.PI) / 180);
+      roundRectPath(ctx, -blockW / 2, -blockH / 2, blockW, blockH, titleFit.size * 0.16);
+      ctx.fillStyle = p.accent;
+      ctx.fill();
+      ctx.fillStyle = p.onAccent;
+    } else if (onPhoto) {
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = black;
+      ctx.lineWidth = titleFit.size * 0.15;
+      ctx.strokeText(line, 0, 0);
+      ctx.fillStyle = '#FFFFFF';
+    } else {
+      ctx.fillStyle = p.ink;
+    }
+    drawLine(ctx, line, 0, titleFit.size * 0.02, 'center');
+    ctx.restore();
+  });
+
+  // 自画像贴右下角，手臂和衣服的裁切边正好落在画面边缘
+  const me = getPortrait();
+  if (me) {
+    const zoom = onPhoto ? 1 : clamp(state.imageZoom, 1, 2);
+    const w = 1130 * zoom;
+    const h = (w * me.naturalHeight) / me.naturalWidth;
+    const spare = w - 1130;
+    const shiftX = onPhoto ? 0 : state.imageX * (spare / 2 + (state.imageX > 0 ? 160 : 0)) + spare / 2;
+    const shiftY = onPhoto ? 0 : Math.max(0, state.imageY) * 260 + spare * 0.6;
+    ctx.filter = TONE_MAP[state.tone]?.filter ?? 'none';
+    ctx.drawImage(me, W - w + shiftX, H - h + shiftY, w, h);
+    ctx.filter = 'none';
+  }
+
+  drawGradient(ctx, 0, 1300, 0, H, [
+    [0, 'rgba(10, 10, 11, 0)'],
+    [1, 'rgba(10, 10, 11, 0.6)'],
+  ]);
+  if (subtitle) {
+    const subFit = fitSingleLine(ctx, subtitle, {
+      maxWidth: 1030, maxSize: 62, minSize: 34, weight: 900, family: FONT_SANS, tracking: 0,
+    });
+    setFont(ctx, 900, subFit.size, FONT_SANS);
+    const barW = ctx.measureText(subFit.text).width + 84;
+    const barH = subFit.size * 1.85;
+    roundRectPath(ctx, W / 2 - barW / 2, 1470 - barH / 2, barW, barH, barH / 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.fillStyle = black;
+    drawLine(ctx, subFit.text, W / 2, 1472, 'center');
+  }
+  const authorFit = fitSingleLine(ctx, author, {
+    maxWidth: 800, maxSize: 40, minSize: 28, weight: 700, family: FONT_SANS,
+  });
+  setFont(ctx, 700, authorFit.size, FONT_SANS);
+  ctx.fillStyle = '#FFFFFF';
+  drawLine(ctx, authorFit.text, W / 2, 1584, 'center');
+}
+
+/** 保留原图：比例接近 3:4 时铺满，差得多就完整放进画面，不裁掉内容 */
+function drawPlain(ctx: CanvasRenderingContext2D, state: CoverState, image: HTMLImageElement | null) {
+  ctx.fillStyle = '#0A0A0B';
+  ctx.fillRect(0, 0, W, H);
+  const ratio = image?.naturalWidth ? image.naturalWidth / image.naturalHeight : W / H;
+  let w = W;
+  let h = H;
+  if (Math.abs(ratio / (W / H) - 1) > 0.02 && state.imageZoom === 1) {
+    if (ratio > W / H) h = W / ratio;
+    else w = H * ratio;
+  }
+  drawCoverImage(ctx, image, { x: (W - w) / 2, y: (H - h) / 2, w, h }, getImageSettings(state));
+}
+
+/** 长标题允许排三行：小红书双列信息流里，字号比行数更重要 */
+function titleLines(title: string): number {
+  const manualBreaks = (title.match(/\n/g) ?? []).length;
+  return manualBreaks >= 2 || title.replace(/\s/g, '').length > 14 ? 3 : 2;
+}
+
 // ---------------------------------------------------------------------------
-// 01 · 杂志封面 EDITORIAL
+// 高亮大字 HIGHLIGHT：描边大字压在图片上方，最后一行用荧光块高亮
+// ---------------------------------------------------------------------------
+function drawHighlight(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, image: HTMLImageElement | null) {
+  const { title, subtitle, kicker, author } = getDisplayText(state);
+  const black = '#0A0A0B';
+
+  ctx.fillStyle = black;
+  ctx.fillRect(0, 0, W, H);
+  drawCoverImage(ctx, image, { x: 0, y: 0, w: W, h: H }, getImageSettings(state));
+  drawGradient(ctx, 0, 0, 0, 760, [
+    [0, 'rgba(10, 10, 11, 0.62)'],
+    [1, 'rgba(10, 10, 11, 0)'],
+  ]);
+  drawGradient(ctx, 0, 1240, 0, H, [
+    [0, 'rgba(10, 10, 11, 0)'],
+    [1, 'rgba(10, 10, 11, 0.6)'],
+  ]);
+
+  // 角标
+  const kickerFit = fitSingleLine(ctx, kicker.toUpperCase(), {
+    maxWidth: 1000,
+    maxSize: 42,
+    minSize: 28,
+    weight: 900,
+    family: FONT_SANS,
+    tracking: 2,
+  });
+  setFont(ctx, 900, kickerFit.size, FONT_SANS, { tracking: 2 });
+  ctx.fillStyle = '#FFFFFF';
+  drawLine(ctx, kickerFit.text, W / 2, 100, 'center');
+
+  // 标题
+  const titleFit = fitText(ctx, title, {
+    maxWidth: 1030,
+    maxLines: titleLines(title),
+    maxSize: 220,
+    minSize: 84,
+    weight: 900,
+    family: FONT_SANS,
+    lineHeight: 1.28,
+    tracking: 0,
+  });
+  const lastLine = titleFit.lines.length - 1;
+  setFont(ctx, 900, titleFit.size, FONT_SANS);
+  titleFit.lines.forEach((line, index) => {
+    const cy = 160 + titleFit.lineHeight * (index + 0.5);
+    ctx.save();
+    ctx.translate(W / 2, cy);
+    ctx.rotate((-2 * Math.PI) / 180);
+    if (index === lastLine) {
+      const blockW = Math.min(ctx.measureText(line).width + titleFit.size * 0.4, W - 60);
+      const blockH = titleFit.size * 1.2;
+      roundRectPath(ctx, -blockW / 2, -blockH / 2, blockW, blockH, titleFit.size * 0.16);
+      ctx.fillStyle = p.accent;
+      ctx.fill();
+      ctx.fillStyle = p.onAccent;
+    } else {
+      ctx.textAlign = 'center';
+      ctx.strokeStyle = black;
+      ctx.lineWidth = titleFit.size * 0.15;
+      ctx.strokeText(line, 0, 0);
+      ctx.fillStyle = '#FFFFFF';
+    }
+    drawLine(ctx, line, 0, titleFit.size * 0.02, 'center');
+    ctx.restore();
+  });
+
+  // 副标题白底条
+  if (subtitle) {
+    const subFit = fitSingleLine(ctx, subtitle, {
+      maxWidth: 1030,
+      maxSize: 62,
+      minSize: 34,
+      weight: 900,
+      family: FONT_SANS,
+      tracking: 0,
+    });
+    setFont(ctx, 900, subFit.size, FONT_SANS);
+    const barW = ctx.measureText(subFit.text).width + 84;
+    const barH = subFit.size * 1.85;
+    roundRectPath(ctx, W / 2 - barW / 2, 1452 - barH / 2, barW, barH, barH / 2);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fill();
+    ctx.fillStyle = black;
+    drawLine(ctx, subFit.text, W / 2, 1454, 'center');
+  }
+
+  const authorFit = fitSingleLine(ctx, author, {
+    maxWidth: 800,
+    maxSize: 40,
+    minSize: 28,
+    weight: 700,
+    family: FONT_SANS,
+  });
+  setFont(ctx, 700, authorFit.size, FONT_SANS);
+  ctx.fillStyle = '#FFFFFF';
+  drawLine(ctx, authorFit.text, W / 2, 1572, 'center');
+}
+
+// ---------------------------------------------------------------------------
+// 杂志封面 EDITORIAL
 // ---------------------------------------------------------------------------
 function drawEditorial(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, image: HTMLImageElement | null) {
   const { title, subtitle, kicker, author } = getDisplayText(state);
@@ -70,22 +294,18 @@ function drawEditorial(ctx: CanvasRenderingContext2D, state: CoverState, p: Pale
 
   // 顶部栏目条
   ctx.fillStyle = p.glow;
-  ctx.fillRect(84, 79, 16, 16);
+  ctx.fillRect(84, 78, 20, 20);
   const kickerFit = fitSingleLine(ctx, kicker.toUpperCase(), {
-    maxWidth: 700,
-    maxSize: 26,
-    minSize: 18,
+    maxWidth: 1000,
+    maxSize: 38,
+    minSize: 28,
     weight: 700,
     family: FONT_SANS,
     tracking: 3.4,
   });
   setFont(ctx, 700, kickerFit.size, FONT_SANS, { tracking: 3.4 });
   ctx.fillStyle = withAlpha(fg, 0.96);
-  drawLine(ctx, kickerFit.text, 118, 88, 'left');
-
-  setFont(ctx, 700, 23, FONT_DISPLAY, { tracking: 4 });
-  ctx.fillStyle = withAlpha(fg, 0.86);
-  drawLine(ctx, 'NO. 01', W - 84, 88, 'right');
+  drawLine(ctx, kickerFit.text, 124, 88, 'left');
 
   ctx.fillStyle = withAlpha(fg, 0.26);
   ctx.fillRect(84, 132, W - 168, 2);
@@ -93,24 +313,23 @@ function drawEditorial(ctx: CanvasRenderingContext2D, state: CoverState, p: Pale
   // 底部标题、副标题
   const subFit = subtitle
     ? fitText(ctx, subtitle, {
-        maxWidth: 1000,
+        maxWidth: 1074,
         maxLines: 2,
-        maxSize: 36,
-        minSize: 24,
-        weight: 500,
+        maxSize: 58,
+        minSize: 42,
+        weight: 700,
         family: FONT_SANS,
-        lineHeight: 1.5,
+        lineHeight: 1.36,
         tracking: 0.6,
       })
     : null;
   const subBottom = 1496;
   const subTop = subFit ? subBottom - subFit.height : subBottom;
 
-  const manualBreaks = (title.match(/\n/g) ?? []).length;
   const titleFit = fitText(ctx, title, {
     maxWidth: 1074,
-    maxLines: manualBreaks >= 2 ? 3 : 2,
-    maxSize: 152,
+    maxLines: titleLines(title),
+    maxSize: 190,
     minSize: 72,
     weight: 900,
     family: FONT_SERIF,
@@ -136,7 +355,7 @@ function drawEditorial(ctx: CanvasRenderingContext2D, state: CoverState, p: Pale
   }
 
   if (subFit && subFit.lines.length) {
-    setFont(ctx, 500, subFit.size, FONT_SANS, { tracking: 0.6 });
+    setFont(ctx, 700, subFit.size, FONT_SANS, { tracking: 0.6 });
     ctx.save();
     ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
     ctx.shadowBlur = 16;
@@ -152,27 +371,23 @@ function drawEditorial(ctx: CanvasRenderingContext2D, state: CoverState, p: Pale
 
   ctx.fillStyle = p.glow;
   ctx.beginPath();
-  ctx.arc(90, 1586, 6, 0, Math.PI * 2);
+  ctx.arc(92, 1588, 8, 0, Math.PI * 2);
   ctx.fill();
   const authorFit = fitSingleLine(ctx, author, {
     maxWidth: 560,
-    maxSize: 27,
-    minSize: 20,
+    maxSize: 38,
+    minSize: 28,
     weight: 500,
     family: FONT_SANS,
     tracking: 0.6,
   });
   setFont(ctx, 500, authorFit.size, FONT_SANS, { tracking: 0.6 });
   ctx.fillStyle = withAlpha(fg, 0.92);
-  drawLine(ctx, authorFit.text, 108, 1586, 'left');
-
-  setFont(ctx, 700, 21, FONT_DISPLAY, { tracking: 3.2 });
-  ctx.fillStyle = withAlpha(fg, 0.82);
-  drawLine(ctx, 'SWIPE FOR MORE →', W - 84, 1586, 'right');
+  drawLine(ctx, authorFit.text, 116, 1588, 'left');
 }
 
 // ---------------------------------------------------------------------------
-// 02 · 大字海报 BOLD TYPE
+// 大字海报 BOLD TYPE
 // ---------------------------------------------------------------------------
 function drawBold(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, image: HTMLImageElement | null) {
   const { title, subtitle, kicker, author } = getDisplayText(state);
@@ -180,63 +395,15 @@ function drawBold(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
   ctx.fillStyle = p.bg;
   ctx.fillRect(0, 0, W, H);
 
-  // 上图下文
-  const imageBottom = 940;
-  drawCoverImage(ctx, image, { x: 0, y: 0, w: W, h: imageBottom }, getImageSettings(state));
-
-  // 跨在图片下沿的色条
-  ctx.fillStyle = p.accent;
-  ctx.fillRect(0, imageBottom - 14, 232, 14);
-
-  // 栏目胶囊
-  const pillFit = fitSingleLine(ctx, kicker.toUpperCase(), {
-    maxWidth: 620,
-    maxSize: 27,
-    minSize: 19,
-    weight: 700,
-    family: FONT_SANS,
-    tracking: 2.2,
-  });
-  setFont(ctx, 700, pillFit.size, FONT_SANS, { tracking: 2.2 });
-  const pillW = ctx.measureText(pillFit.text).width + 56;
-  const pillY = 58;
-  const pillH = 62;
-  roundRectPath(ctx, 64, pillY, pillW, pillH, pillH / 2);
-  ctx.fillStyle = p.accent;
-  ctx.fill();
-  ctx.fillStyle = p.onAccent;
-  drawLine(ctx, pillFit.text, 64 + 28, pillY + pillH / 2 + 1, 'left');
-
-  // 右上角期数徽章
-  const badgeX = W - 128;
-  const badgeY = 126;
-  ctx.fillStyle = p.accent2;
-  ctx.beginPath();
-  ctx.arc(badgeX, badgeY, 64, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = p.onAccent2;
-  setFont(ctx, 700, 15, FONT_DISPLAY, { tracking: 2.6 });
-  drawLine(ctx, 'VOL.', badgeX, badgeY - 18, 'center');
-  setFont(ctx, 400, 44, FONT_ANTON, { tracking: 1.5 });
-  drawLine(ctx, '01', badgeX + 1, badgeY + 16, 'center');
-
-  // 图下内容区
-  ctx.fillStyle = p.accent;
-  ctx.fillRect(72, 992, 34, 6);
-  setFont(ctx, 700, 21, FONT_DISPLAY, { tracking: 4.2 });
-  ctx.fillStyle = p.muted;
-  drawLine(ctx, 'FEATURE STORY', 122, 996, 'left');
-  drawLine(ctx, 'NO. 01', W - 72, 996, 'right');
-
   const subFit = subtitle
     ? fitText(ctx, subtitle, {
-        maxWidth: 1030,
+        maxWidth: 1098,
         maxLines: 2,
-        maxSize: 34,
-        minSize: 24,
-        weight: 500,
+        maxSize: 56,
+        minSize: 42,
+        weight: 700,
         family: FONT_SANS,
-        lineHeight: 1.48,
+        lineHeight: 1.36,
         tracking: 0.4,
       })
     : null;
@@ -245,16 +412,42 @@ function drawBold(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
 
   const titleFit = fitText(ctx, title, {
     maxWidth: 1100,
-    maxLines: 2,
-    maxSize: 156,
+    maxLines: titleLines(title),
+    maxSize: 216,
     minSize: 84,
     weight: 900,
     family: FONT_SANS,
     lineHeight: 1.08,
     tracking: 0.4,
   });
-  const titleBottom = subFit ? subTop - 24 : subBottom;
+  const titleBottom = subFit ? subTop - 28 : subBottom;
   const titleTop = titleBottom - titleFit.height;
+
+  // 上图下文：图片一直铺到标题上方
+  const imageBottom = clamp(titleTop - 60, 640, 1080);
+  drawCoverImage(ctx, image, { x: 0, y: 0, w: W, h: imageBottom }, getImageSettings(state));
+  ctx.fillStyle = p.accent;
+  ctx.fillRect(0, imageBottom - 18, W, 18);
+
+  // 栏目胶囊
+  const pillFit = fitSingleLine(ctx, kicker.toUpperCase(), {
+    maxWidth: 1000,
+    maxSize: 40,
+    minSize: 28,
+    weight: 900,
+    family: FONT_SANS,
+    tracking: 2.2,
+  });
+  setFont(ctx, 900, pillFit.size, FONT_SANS, { tracking: 2.2 });
+  const pillW = ctx.measureText(pillFit.text).width + 56;
+  const pillY = 58;
+  const pillH = 82;
+  roundRectPath(ctx, 64, pillY, pillW, pillH, pillH / 2);
+  ctx.fillStyle = p.accent;
+  ctx.fill();
+  ctx.fillStyle = p.onAccent;
+  drawLine(ctx, pillFit.text, 64 + 28, pillY + pillH / 2 + 1, 'left');
+
 
   if (titleFit.lines.length) {
     setFont(ctx, 900, titleFit.size, FONT_SANS, { tracking: 0.4 });
@@ -263,7 +456,7 @@ function drawBold(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
   }
 
   if (subFit && subFit.lines.length) {
-    setFont(ctx, 500, subFit.size, FONT_SANS, { tracking: 0.4 });
+    setFont(ctx, 700, subFit.size, FONT_SANS, { tracking: 0.4 });
     ctx.fillStyle = p.muted;
     drawLines(ctx, subFit.lines, 72, subTop, subFit.lineHeight);
   }
@@ -273,26 +466,22 @@ function drawBold(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
   ctx.fillRect(72, 1544, W - 144, 2);
 
   ctx.fillStyle = p.accent;
-  ctx.fillRect(72, 1585, 13, 13);
+  ctx.fillRect(72, 1583, 18, 18);
   const authorFit = fitSingleLine(ctx, author, {
     maxWidth: 560,
-    maxSize: 27,
-    minSize: 20,
+    maxSize: 38,
+    minSize: 28,
     weight: 700,
     family: FONT_SANS,
     tracking: 0.4,
   });
   setFont(ctx, 700, authorFit.size, FONT_SANS, { tracking: 0.4 });
   ctx.fillStyle = p.ink;
-  drawLine(ctx, authorFit.text, 100, 1592, 'left');
-
-  setFont(ctx, 700, 21, FONT_DISPLAY, { tracking: 3 });
-  ctx.fillStyle = p.muted;
-  drawLine(ctx, 'SAVE THIS NOTE →', W - 72, 1592, 'right');
+  drawLine(ctx, authorFit.text, 106, 1592, 'left');
 }
 
 // ---------------------------------------------------------------------------
-// 03 · 留白画框 GALLERY
+// 留白画框 GALLERY
 // ---------------------------------------------------------------------------
 function drawGallery(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, image: HTMLImageElement | null) {
   const { title, subtitle, kicker, author } = getDisplayText(state);
@@ -306,33 +495,25 @@ function drawGallery(ctx: CanvasRenderingContext2D, state: CoverState, p: Palett
   ctx.strokeRect(26, 26, W - 52, H - 52);
 
   // 顶部信息
-  drawSparkle(ctx, 94, 79, 12, p.accent);
-  setFont(ctx, 700, 21, FONT_DISPLAY, { tracking: 4 });
-  ctx.fillStyle = withAlpha(p.ink, 0.82);
-  drawLine(ctx, 'VOL. 01 · VISUAL NOTES', 118, 79, 'left');
-
+  drawSparkle(ctx, 98, 76, 17, p.accent);
   const kickerFit = fitSingleLine(ctx, kicker.toUpperCase(), {
-    maxWidth: 470,
-    maxSize: 22,
-    minSize: 16,
+    maxWidth: 1000,
+    maxSize: 36,
+    minSize: 26,
     weight: 700,
     family: FONT_SANS,
     tracking: 3,
   });
   setFont(ctx, 700, kickerFit.size, FONT_SANS, { tracking: 3 });
-  ctx.fillStyle = p.muted;
-  drawLine(ctx, kickerFit.text, W - 88, 79, 'right');
+  ctx.fillStyle = p.ink;
+  drawLine(ctx, kickerFit.text, 128, 77, 'left');
 
   // 画框
   const fx = 80;
   const fy = 116;
   const fw = 1082;
-  const fh = 1046;
+  const fh = 966;
   const mat = 24;
-
-  // 画框左上角的小标签
-  ctx.fillStyle = p.accent;
-  ctx.fillRect(fx, fy - 12, 76, 24);
 
   ctx.save();
   ctx.shadowColor = 'rgba(20, 15, 10, 0.22)';
@@ -359,38 +540,38 @@ function drawGallery(ctx: CanvasRenderingContext2D, state: CoverState, p: Palett
   ctx.strokeRect(fx + mat, fy + mat, fw - mat * 2, fh - mat * 2);
 
   // 留白区：标题 + 星芒
-  const titleTop = 1202;
+  const titleTop = 1122;
   const titleFit = fitText(ctx, title, {
     maxWidth: 980,
     maxLines: 2,
-    maxSize: 108,
+    maxSize: 134,
     minSize: 64,
-    weight: 700,
+    weight: 900,
     family: FONT_SERIF,
     lineHeight: 1.2,
     tracking: 1.4,
   });
   if (titleFit.lines.length) {
-    setFont(ctx, 700, titleFit.size, FONT_SERIF, { tracking: 1.4 });
+    setFont(ctx, 900, titleFit.size, FONT_SERIF, { tracking: 1.4 });
     ctx.fillStyle = p.ink;
     drawLines(ctx, titleFit.lines, 88, titleTop, titleFit.lineHeight);
   }
 
-  drawSparkle(ctx, W - 132, 1264, 26, p.accent, 0.15);
-  drawSparkle(ctx, W - 92, 1310, 11, withAlpha(p.ink, 0.35), -0.2);
+  drawSparkle(ctx, W - 132, 1200, 26, p.accent, 0.15);
+  drawSparkle(ctx, W - 92, 1246, 11, withAlpha(p.ink, 0.35), -0.2);
 
   if (subtitle) {
     const subFit = fitSingleLine(ctx, subtitle, {
-      maxWidth: 980,
-      maxSize: 32,
-      minSize: 22,
-      weight: 500,
+      maxWidth: 1066,
+      maxSize: 52,
+      minSize: 34,
+      weight: 700,
       family: FONT_SANS,
       tracking: 0.8,
     });
-    setFont(ctx, 500, subFit.size, FONT_SANS, { tracking: 0.8 });
+    setFont(ctx, 700, subFit.size, FONT_SANS, { tracking: 0.8 });
     ctx.fillStyle = p.muted;
-    drawLine(ctx, subFit.text, 88, 1504, 'left');
+    drawLine(ctx, subFit.text, 88, 1490, 'left');
   }
 
   // 页脚
@@ -399,8 +580,8 @@ function drawGallery(ctx: CanvasRenderingContext2D, state: CoverState, p: Palett
 
   const authorFit = fitSingleLine(ctx, author, {
     maxWidth: 560,
-    maxSize: 27,
-    minSize: 20,
+    maxSize: 38,
+    minSize: 28,
     weight: 700,
     family: FONT_SANS,
     tracking: 0.4,
@@ -408,14 +589,10 @@ function drawGallery(ctx: CanvasRenderingContext2D, state: CoverState, p: Palett
   setFont(ctx, 700, authorFit.size, FONT_SANS, { tracking: 0.4 });
   ctx.fillStyle = p.ink;
   drawLine(ctx, authorFit.text, 88, 1590, 'left');
-
-  setFont(ctx, 700, 21, FONT_DISPLAY, { tracking: 3.2 });
-  ctx.fillStyle = p.muted;
-  drawLine(ctx, 'SWIPE →', W - 88, 1590, 'right');
 }
 
 // ---------------------------------------------------------------------------
-// 04 · 便签拼贴 COLLAGE
+// 便签拼贴 COLLAGE
 // ---------------------------------------------------------------------------
 function drawCollage(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, image: HTMLImageElement | null) {
   const { title, subtitle, kicker, author } = getDisplayText(state);
@@ -482,16 +659,16 @@ function drawCollage(ctx: CanvasRenderingContext2D, state: CoverState, p: Palett
 
   // 顶部栏目标签
   const pillFit = fitSingleLine(ctx, kicker.toUpperCase(), {
-    maxWidth: 560,
-    maxSize: 26,
-    minSize: 18,
+    maxWidth: 760,
+    maxSize: 38,
+    minSize: 26,
     weight: 700,
     family: FONT_SANS,
     tracking: 2,
   });
   setFont(ctx, 700, pillFit.size, FONT_SANS, { tracking: 2 });
   const pillW = ctx.measureText(pillFit.text).width + 56;
-  const pillH = 62;
+  const pillH = 82;
   const pillCx = 64 + pillW / 2;
   const pillCy = 64 + pillH / 2;
 
@@ -512,9 +689,9 @@ function drawCollage(ctx: CanvasRenderingContext2D, state: CoverState, p: Palett
 
   // 手账标题条
   const titleFit = fitText(ctx, title, {
-    maxWidth: 910,
+    maxWidth: 1000,
     maxLines: 2,
-    maxSize: 122,
+    maxSize: 154,
     minSize: 66,
     weight: 900,
     family: FONT_SANS,
@@ -561,17 +738,17 @@ function drawCollage(ctx: CanvasRenderingContext2D, state: CoverState, p: Palett
   // 副标题纸条
   if (subtitle) {
     const subFit = fitSingleLine(ctx, subtitle, {
-      maxWidth: 930,
-      maxSize: 32,
-      minSize: 22,
+      maxWidth: 990,
+      maxSize: 50,
+      minSize: 32,
       weight: 700,
       family: FONT_SANS,
       tracking: 0.8,
     });
     setFont(ctx, 700, subFit.size, FONT_SANS, { tracking: 0.8 });
     const textW = ctx.measureText(subFit.text).width;
-    const cardW = Math.min(textW + 64, 1004);
-    const cardH = 68;
+    const cardW = Math.min(textW + 64, 1060);
+    const cardH = 86;
     const cx = 96 + cardW / 2;
     const cy = 1474 + cardH / 2;
 
@@ -593,26 +770,22 @@ function drawCollage(ctx: CanvasRenderingContext2D, state: CoverState, p: Palett
 
   // 页脚
   ctx.fillStyle = p.accent;
-  ctx.fillRect(96, 1591, 14, 14);
+  ctx.fillRect(96, 1595, 18, 18);
   const authorFit = fitSingleLine(ctx, author, {
     maxWidth: 560,
-    maxSize: 26,
-    minSize: 19,
+    maxSize: 38,
+    minSize: 28,
     weight: 700,
     family: FONT_SANS,
     tracking: 0.4,
   });
   setFont(ctx, 700, authorFit.size, FONT_SANS, { tracking: 0.4 });
   ctx.fillStyle = p.ink;
-  drawLine(ctx, authorFit.text, 124, 1598, 'left');
-
-  setFont(ctx, 700, 21, FONT_DISPLAY, { tracking: 3 });
-  ctx.fillStyle = withAlpha(p.ink, 0.65);
-  drawLine(ctx, 'SWIPE →', W - 92, 1598, 'right');
+  drawLine(ctx, authorFit.text, 128, 1604, 'left');
 }
 
 // ---------------------------------------------------------------------------
-// 05 · 氛围电影 CINEMATIC
+// 氛围电影 CINEMATIC
 // ---------------------------------------------------------------------------
 function drawFilm(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, image: HTMLImageElement | null) {
   const { title, subtitle, kicker, author } = getDisplayText(state);
@@ -648,7 +821,7 @@ function drawFilm(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
   ctx.fillStyle = radial;
   ctx.fillRect(0, 160, W, 1300);
 
-  drawGrain(ctx, W, H, 0.5);
+  drawGrain(ctx, W, H, 0.3);
 
   // 内边框
   ctx.strokeStyle = withAlpha(fg, 0.5);
@@ -658,8 +831,8 @@ function drawFilm(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
   // 顶部刊头
   const kickerFit = fitSingleLine(ctx, kicker.toUpperCase(), {
     maxWidth: 900,
-    maxSize: 25,
-    minSize: 17,
+    maxSize: 36,
+    minSize: 26,
     weight: 700,
     family: FONT_SANS,
     tracking: 6,
@@ -669,15 +842,14 @@ function drawFilm(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
   drawLine(ctx, kickerFit.text, W / 2, 114, 'center');
 
   ctx.fillStyle = p.glow;
-  roundRectPath(ctx, W / 2 - 26, 146, 52, 4, 2);
+  roundRectPath(ctx, W / 2 - 26, 156, 52, 4, 2);
   ctx.fill();
 
   // 居中内容块
-  const manualBreaks = (title.match(/\n/g) ?? []).length;
   const titleFit = fitText(ctx, title, {
-    maxWidth: 980,
-    maxLines: manualBreaks >= 2 ? 3 : 2,
-    maxSize: 132,
+    maxWidth: 1060,
+    maxLines: titleLines(title),
+    maxSize: 172,
     minSize: 64,
     weight: 900,
     family: FONT_SERIF,
@@ -686,13 +858,13 @@ function drawFilm(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
   });
   const subFit = subtitle
     ? fitText(ctx, subtitle, {
-        maxWidth: 840,
+        maxWidth: 1040,
         maxLines: 2,
-        maxSize: 35,
-        minSize: 24,
-        weight: 500,
+        maxSize: 56,
+        minSize: 42,
+        weight: 700,
         family: FONT_SANS,
-        lineHeight: 1.55,
+        lineHeight: 1.36,
         tracking: 1.2,
       })
     : null;
@@ -734,7 +906,7 @@ function drawFilm(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
 
   if (hasSub && subFit) {
     const subTop = lineY + 4 + lineGapBottom;
-    setFont(ctx, 500, subFit.size, FONT_SANS, { tracking: 1.2 });
+    setFont(ctx, 700, subFit.size, FONT_SANS, { tracking: 1.2 });
     ctx.fillStyle = withAlpha(fg, 0.93);
     drawLines(ctx, subFit.lines, W / 2, subTop, subFit.lineHeight, 'center');
   }
@@ -745,19 +917,15 @@ function drawFilm(ctx: CanvasRenderingContext2D, state: CoverState, p: Palette, 
 
   const authorFit = fitSingleLine(ctx, author, {
     maxWidth: 560,
-    maxSize: 26,
-    minSize: 19,
+    maxSize: 38,
+    minSize: 28,
     weight: 500,
     family: FONT_SANS,
     tracking: 0.8,
   });
   setFont(ctx, 500, authorFit.size, FONT_SANS, { tracking: 0.8 });
   ctx.fillStyle = withAlpha(fg, 0.9);
-  drawLine(ctx, authorFit.text, 82, 1580, 'left');
-
-  setFont(ctx, 700, 21, FONT_DISPLAY, { tracking: 3.2 });
-  ctx.fillStyle = withAlpha(fg, 0.82);
-  drawLine(ctx, 'SWIPE →', W - 82, 1580, 'right');
+  drawLine(ctx, authorFit.text, W / 2, 1572, 'center');
 }
 
 // ---------------------------------------------------------------------------
@@ -775,6 +943,15 @@ export function drawCover(
   ctx.lineCap = 'round';
 
   switch (scheme) {
+    case 'person':
+      drawPerson(ctx, state, palette, image);
+      break;
+    case 'plain':
+      drawPlain(ctx, state, image);
+      break;
+    case 'highlight':
+      drawHighlight(ctx, state, palette, image);
+      break;
     case 'bold':
       drawBold(ctx, state, palette, image);
       break;

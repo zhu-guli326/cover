@@ -8,28 +8,26 @@ import {
 } from 'react';
 import {
   Check,
-  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
   ImagePlus,
-  Images,
   Info,
   LayoutGrid,
   Loader2,
-  MousePointerClick,
-  Package,
   RotateCcw,
-  SlidersHorizontal,
   Upload,
 } from 'lucide-react';
 import { CompareModal } from './components/CompareModal';
 import { CoverCanvas } from './components/CoverCanvas';
-import { ReferenceModal } from './components/ReferenceModal';
+import { FeedPreview } from './components/FeedPreview';
+import { SliderRow } from './components/SliderRow';
+import { ReferenceWall } from './components/ReferenceWall';
 import { REFERENCES, type ReferenceItem } from './data/references';
 import {
   PALETTES,
   PALETTE_MAP,
+  PLAIN_SCHEME,
   SCHEMES,
   SCHEME_IDS,
   SCHEME_MAP,
@@ -40,15 +38,15 @@ import { exportAllCovers, exportSingleCover } from './lib/export';
 import { loadCoverImage, readFileAsDataURL, type CoverImage } from './lib/image';
 import type { CoverState, SchemeId } from './types';
 
-const INITIAL_PRESET = DEMO_PRESETS.cafe;
+const INITIAL_PRESET = DEMO_PRESETS.me;
 
 const INITIAL_STATE: CoverState = {
   title: INITIAL_PRESET.title,
   subtitle: INITIAL_PRESET.subtitle,
   kicker: INITIAL_PRESET.kicker,
   author: DEFAULT_AUTHOR,
-  paletteId: 'butter',
-  scheme: 'editorial',
+  paletteId: 'lime',
+  scheme: 'person',
   imageZoom: 1,
   imageX: 0,
   imageY: 0,
@@ -66,11 +64,11 @@ export default function App() {
   const [state, setState] = useState<CoverState>(INITIAL_STATE);
   const [image, setImage] = useState<CoverImage | null>(null);
   const [imageLoading, setImageLoading] = useState(true);
-  const [sampleId, setSampleId] = useState('cafe');
-  const [adjustOpen, setAdjustOpen] = useState(false);
+  const [sampleId, setSampleId] = useState('me');
+  const [view, setView] = useState<'cover' | 'feed'>('cover');
   const [compareOpen, setCompareOpen] = useState(false);
-  const [referencesOpen, setReferencesOpen] = useState(false);
-  const [refInitialId, setRefInitialId] = useState<string | null>(null);
+  const [page, setPage] = useState<'references' | 'editor'>('references');
+  const [referenceId, setReferenceId] = useState(REFERENCES[0]?.id ?? '');
   const [dragging, setDragging] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [exporting, setExporting] = useState<string | null>(null);
@@ -83,7 +81,6 @@ export default function App() {
 
   const activePalette = PALETTE_MAP[state.paletteId] ?? PALETTES[0];
   const activeMeta = SCHEME_MAP[state.scheme];
-  const activeIndex = SCHEME_IDS.indexOf(state.scheme);
 
   const showToast = useCallback(
     (message: string, tone: 'default' | 'error' = 'default') => {
@@ -127,8 +124,8 @@ export default function App() {
     if (!wrap) return;
     const measure = () => {
       const rect = wrap.getBoundingClientRect();
-      const availW = Math.max(190, rect.width - 112);
-      const availH = Math.max(250, rect.height - 22);
+      const availW = Math.max(190, rect.width - (rect.width < 560 ? 96 : 136));
+      const availH = Math.max(250, rect.height - 8);
       const width = Math.floor(Math.min(availW, (availH * 3) / 4));
       setFrameBox({ width, height: Math.round((width * 4) / 3) });
     };
@@ -136,7 +133,7 @@ export default function App() {
     const observer = new ResizeObserver(measure);
     observer.observe(wrap);
     return () => observer.disconnect();
-  }, []);
+  }, [page]);
 
   const update = (patch: Partial<CoverState>) => {
     setState((prev) => ({ ...prev, ...patch }));
@@ -153,7 +150,7 @@ export default function App() {
   // 键盘左右键切换方案
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (compareOpen || referencesOpen) return;
+      if (compareOpen || page !== 'editor') return;
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       const target = event.target as HTMLElement | null;
       if (
@@ -167,7 +164,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [compareOpen, referencesOpen]);
+  }, [compareOpen, page]);
 
   const applyFile = async (file: File) => {
     if (!file.type.startsWith('image/')) {
@@ -196,7 +193,7 @@ export default function App() {
   // Ctrl+V 直接粘贴图片
   useEffect(() => {
     const onPaste = (event: ClipboardEvent) => {
-      if (compareOpen || referencesOpen) return;
+      if (compareOpen || page !== 'editor') return;
       const items = event.clipboardData?.items;
       if (!items) return;
       for (const item of Array.from(items)) {
@@ -213,7 +210,7 @@ export default function App() {
     window.addEventListener('paste', onPaste);
     return () => window.removeEventListener('paste', onPaste);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compareOpen, referencesOpen]);
+  }, [compareOpen, page]);
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -232,8 +229,8 @@ export default function App() {
       const loaded = await loadCoverImage(sample.src, sample.file);
       setImage(loaded);
       setSampleId(id);
-      setState((prev) => ({ ...prev, imageZoom: 1, imageX: 0, imageY: 0 }));
-      showToast(`已切换示例图片 · ${sample.name}`);
+      setState((prev) => ({ ...prev, imageZoom: 1, imageX: 0, imageY: 0, scheme: id === 'me' ? 'person' : prev.scheme }));
+      showToast(id === 'me' ? '已换回自画像' : `已切换示例图片 · ${sample.name}`);
     } catch {
       showToast('示例图片加载失败，请稍后重试', 'error');
     } finally {
@@ -245,14 +242,9 @@ export default function App() {
     update({ imageZoom: 1, imageX: 0, imageY: 0, dim: 0, tone: 'original' });
   };
 
-  const openReferences = (id: string | null = null) => {
-    setRefInitialId(id);
-    setReferencesOpen(true);
-  };
-
-  const closeReferences = () => {
-    setReferencesOpen(false);
-    setRefInitialId(null);
+  const openReference = (id: string) => {
+    setReferenceId(id);
+    setPage('references');
   };
 
   const applyReference = async (reference: ReferenceItem) => {
@@ -261,9 +253,10 @@ export default function App() {
       const loaded = await loadCoverImage(reference.src, reference.fileName);
       setImage(loaded);
       setSampleId('');
-      setState((prev) => ({ ...prev, imageZoom: 1, imageX: 0, imageY: 0 }));
-      closeReferences();
-      showToast(`已设为底图 · ${reference.title}`);
+      setState((prev) => ({ ...prev, imageZoom: 1, imageX: 0, imageY: 0, dim: 0, tone: 'original', scheme: 'plain' }));
+      setView('cover');
+      setPage('editor');
+      showToast(`已放进画布 · ${reference.title}`);
     } catch {
       showToast('参考图载入失败，请再试一次', 'error');
     } finally {
@@ -297,7 +290,7 @@ export default function App() {
     setExporting('all');
     try {
       await exportAllCovers(state, image.el);
-      showToast('5 版封面已打包为 ZIP 下载');
+      showToast('全部版式已打包为 ZIP 下载');
     } catch {
       showToast('打包失败，请再试一次', 'error');
     } finally {
@@ -349,11 +342,15 @@ export default function App() {
     if (file) void applyFile(file);
   };
 
-  const toneLabel = TONES.find((t) => t.id === state.tone)?.label ?? '原图';
-  const adjustSummary = `${toneLabel} · ${state.imageZoom.toFixed(1)}×${
-    state.dim > 0 ? ` · 压暗 ${Math.round(state.dim * 100)}%` : ''
-  }`;
   const exportingAnything = exporting !== null;
+  const exportDisabled = exportingAnything || imageLoading || !image;
+  const imageAdjusted =
+    state.imageZoom !== 1 ||
+    state.imageX !== 0 ||
+    state.imageY !== 0 ||
+    state.dim !== 0 ||
+    state.tone !== 'original';
+  const usingOwnImage = Boolean(image) && sampleId === '';
 
   return (
     <div className="app">
@@ -362,225 +359,66 @@ export default function App() {
           <span className="brand-mark" aria-hidden="true">
             封
           </span>
-          <div className="brand-copy">
-            <div className="brand-name">
-              封面事务所
-              <span className="brand-ratio">3:4</span>
-            </div>
-            <div className="brand-sub">COVER STUDIO FOR XIAOHONGSHU</div>
-          </div>
+          <h1>封面事务所</h1>
         </div>
 
-        <div className="topbar-center">
-          <span className="live-dot" aria-hidden="true" />
-          小红书 3:4 封面工作台
-          <span className="slash">/</span>
-          一张图，五个方案
-        </div>
+        <nav className="page-switch" aria-label="页面">
+          <button
+            type="button"
+            className={page === 'references' ? 'active' : ''}
+            onClick={() => setPage('references')}
+            aria-current={page === 'references' ? 'page' : undefined}
+          >
+            参考封面 <b>{REFERENCES.length}</b>
+          </button>
+          <button
+            type="button"
+            className={page === 'editor' ? 'active' : ''}
+            onClick={() => setPage('editor')}
+            aria-current={page === 'editor' ? 'page' : undefined}
+          >
+            做封面
+          </button>
+        </nav>
 
         <div className="topbar-actions">
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={() => openReferences()}
-          >
-            <Images size={16} />
-            参考封面
-            <span className="btn-count">{REFERENCES.length}</span>
-          </button>
-          <button
-            type="button"
-            className="btn ghost"
-            onClick={() => setCompareOpen(true)}
-          >
-            <LayoutGrid size={16} />
-            五版对比
-          </button>
+          {page === 'editor' && (
           <button
             type="button"
             className="btn primary"
             onClick={handleExportCurrent}
-            disabled={exportingAnything || imageLoading || !image}
+            disabled={exportDisabled}
           >
             {exporting === 'current' ? (
-              <Loader2 size={16} className="spin" />
+              <Loader2 size={17} className="spin" />
             ) : (
-              <Download size={16} />
+              <Download size={17} />
             )}
-            {exporting === 'current' ? '正在导出…' : '导出当前封面'}
+            {exporting === 'current' ? '正在导出…' : '导出 PNG'}
           </button>
+          )}
         </div>
       </header>
 
+      {page === 'references' && (
+        <ReferenceWall
+          references={REFERENCES}
+          selectedId={referenceId}
+          onSelect={setReferenceId}
+          onUse={(reference) => {
+            void applyReference(reference);
+          }}
+        />
+      )}
+
+      {page === 'editor' && (
       <div className="workspace">
-        {/* ------------------------------ 左侧：内容 ------------------------------ */}
-        <aside className="panel left" aria-label="封面内容设置">
-          <section className="side-section">
-            <div className="section-head">
-              <span className="section-index">01</span>
-              <h2>封面图片</h2>
-              <span className="section-hint">3:4 竖版</span>
-            </div>
-
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="image/*"
-              className="sr-only"
-              onChange={handleFileChange}
-              aria-label="上传封面图片"
-            />
-
-            <div className="image-card">
-              <div className="image-thumb">
-                {image ? (
-                  <img src={image.src} alt="当前封面图片" />
-                ) : (
-                  <Loader2 size={18} className="spin" />
-                )}
-              </div>
-              <div className="image-meta">
-                <span className="image-name">{image ? image.name : '正在载入示例图片…'}</span>
-                <span className="image-dim">
-                  {image ? `${image.width} × ${image.height} px · 已就绪` : '稍等一下'}
-                </span>
-              </div>
-              <button
-                type="button"
-                className="btn tiny"
-                onClick={() => fileInputRef.current?.click()}
-              >
-                <Upload size={13} />
-                换图
-              </button>
-            </div>
-
-            <div className="samples">
-              <span className="samples-label">示例</span>
-              {SAMPLES.map((sample) => (
-                <button
-                  key={sample.id}
-                  type="button"
-                  className={`sample-chip ${sampleId === sample.id ? 'active' : ''}`}
-                  onClick={() => void handleSampleClick(sample.id)}
-                  disabled={imageLoading}
-                  title={`切换为示例图片：${sample.name}`}
-                >
-                  <img src={sample.src} alt="" />
-                  <span>{sample.name}</span>
-                </button>
-              ))}
-            </div>
-            <p className="side-note">拖图片到画布，或 Ctrl / ⌘ + V 粘贴，都能直接换图</p>
-
-            <button
-              type="button"
-              className={`adjust-toggle ${adjustOpen ? 'open' : ''}`}
-              onClick={() => setAdjustOpen((prev) => !prev)}
-              aria-expanded={adjustOpen}
-            >
-              <span className="adjust-toggle-left">
-                <SlidersHorizontal size={15} />
-                调整画面
-              </span>
-              <span className="adjust-summary">{adjustSummary}</span>
-              <ChevronDown size={16} className="chev" />
-            </button>
-
-            {adjustOpen && (
-              <div className="adjust-body">
-                <div className="slider-row">
-                  <label htmlFor="adj-zoom">放大</label>
-                  <input
-                    id="adj-zoom"
-                    type="range"
-                    min={1}
-                    max={2}
-                    step={0.01}
-                    value={state.imageZoom}
-                    onChange={(event) => update({ imageZoom: Number(event.target.value) })}
-                  />
-                  <span className="slider-val">{state.imageZoom.toFixed(2)}×</span>
-                </div>
-                <div className="slider-row">
-                  <label htmlFor="adj-x">左右</label>
-                  <input
-                    id="adj-x"
-                    type="range"
-                    min={-1}
-                    max={1}
-                    step={0.01}
-                    value={state.imageX}
-                    onChange={(event) => update({ imageX: Number(event.target.value) })}
-                  />
-                  <span className="slider-val">{Math.round(state.imageX * 100)}</span>
-                </div>
-                <div className="slider-row">
-                  <label htmlFor="adj-y">上下</label>
-                  <input
-                    id="adj-y"
-                    type="range"
-                    min={-1}
-                    max={1}
-                    step={0.01}
-                    value={state.imageY}
-                    onChange={(event) => update({ imageY: Number(event.target.value) })}
-                  />
-                  <span className="slider-val">{Math.round(state.imageY * 100)}</span>
-                </div>
-
-                <div className="tone-block">
-                  <span className="mini-label">色调</span>
-                  <div className="chips">
-                    {TONES.map((tone) => (
-                      <button
-                        key={tone.id}
-                        type="button"
-                        className={`chip ${state.tone === tone.id ? 'active' : ''}`}
-                        onClick={() => update({ tone: tone.id })}
-                        aria-pressed={state.tone === tone.id}
-                      >
-                        {tone.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="slider-row">
-                  <label htmlFor="adj-dim">压暗</label>
-                  <input
-                    id="adj-dim"
-                    type="range"
-                    min={0}
-                    max={0.6}
-                    step={0.01}
-                    value={state.dim}
-                    onChange={(event) => update({ dim: Number(event.target.value) })}
-                  />
-                  <span className="slider-val">{Math.round(state.dim * 100)}%</span>
-                </div>
-
-                <div className="adjust-foot">
-                  <span>放大后才能移动画面</span>
-                  <button type="button" className="text-btn" onClick={resetImageAdjust}>
-                    <RotateCcw size={12} />
-                    重置画面
-                  </button>
-                </div>
-              </div>
-            )}
-          </section>
-
-          <section className="side-section">
-            <div className="section-head">
-              <span className="section-index">02</span>
-              <h2>封面文字</h2>
-              <span className="section-hint">已实时同步到 5 版</span>
-            </div>
-
+        {/* ------------------------------ 左侧：文字与图片 ------------------------------ */}
+        <aside className="panel" aria-label="封面内容设置">
+          <section className="group" aria-label="文字">
             <div className="field">
               <div className="field-head">
-                <label htmlFor="cover-title">封面主标题</label>
+                <label htmlFor="cover-title">标题</label>
                 <span className="counter">{state.title.length}/28</span>
               </div>
               <textarea
@@ -589,10 +427,9 @@ export default function App() {
                 rows={2}
                 maxLength={28}
                 value={state.title}
-                placeholder={'例：把周末\n浪费在咖啡馆'}
+                placeholder={'写下标题\n回车换行'}
                 onChange={(event) => update({ title: event.target.value })}
               />
-              <p className="field-hint">回车可手动换行，字号会自动适配版式</p>
             </div>
 
             <div className="field">
@@ -613,14 +450,14 @@ export default function App() {
 
             <div className="field-grid">
               <div className="field">
-                <label htmlFor="cover-kicker">角标 / 栏目</label>
+                <label htmlFor="cover-kicker">角标</label>
                 <input
                   id="cover-kicker"
                   className="input"
                   type="text"
                   maxLength={22}
                   value={state.kicker}
-                  placeholder="CITY WALK · VOL.01"
+                  placeholder="例：城市漫步"
                   onChange={(event) => update({ kicker: event.target.value })}
                 />
               </div>
@@ -639,76 +476,116 @@ export default function App() {
             </div>
           </section>
 
-          <section className="side-section">
-            <div className="section-head">
-              <span className="section-index">03</span>
-              <h2>配色方案</h2>
-              <span className="section-hint">{activePalette.name}</span>
-            </div>
-
-            <div className="palette-grid">
-              {PALETTES.map((palette) => {
-                const active = state.paletteId === palette.id;
-                return (
-                  <button
-                    key={palette.id}
-                    type="button"
-                    className={`palette-btn ${active ? 'active' : ''}`}
-                    onClick={() => update({ paletteId: palette.id })}
-                    aria-pressed={active}
-                    title={`${palette.name} · ${palette.en}`}
-                  >
-                    <span className="palette-swatch" aria-hidden="true">
-                      <i style={{ background: palette.bg }} />
-                      <i style={{ background: palette.accent }} />
-                      <i style={{ background: palette.ink }} />
-                    </span>
-                    <span className="palette-name">
-                      {palette.name}
-                      {active && <Check size={11} />}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
-
-          <section className="side-section last">
-            <div className="section-head">
-              <span className="section-index">04</span>
-              <h2>参考封面</h2>
-              <span className="section-hint">{REFERENCES.length} 张已入库</span>
-            </div>
-
-            <div className="ref-strip">
-              {REFERENCES.slice(0, 4).map((reference) => (
-                <button
-                  key={reference.id}
-                  type="button"
-                  className="ref-strip-thumb"
-                  onClick={() => openReferences(reference.id)}
-                  title={reference.title}
-                >
-                  <img src={reference.src} alt={reference.title} loading="lazy" />
+          <section className="group" aria-label="图片">
+            <div className="field-head">
+              <span className="label">图片</span>
+              {imageAdjusted && (
+                <button type="button" className="text-btn" onClick={resetImageAdjust}>
+                  <RotateCcw size={13} />
+                  还原画面
                 </button>
-              ))}
+              )}
+            </div>
+
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={handleFileChange}
+              aria-label="上传封面图片"
+              tabIndex={-1}
+            />
+
+            <div className="image-row">
               <button
                 type="button"
-                className="ref-strip-more"
-                onClick={() => openReferences()}
-                title="查看全部参考封面"
+                className={`image-tile upload ${usingOwnImage ? 'active' : ''}`}
+                onClick={() => fileInputRef.current?.click()}
+                title={usingOwnImage ? image?.name : '上传图片'}
               >
-                <strong>+{REFERENCES.length - 4}</strong>
-                <span>全部</span>
+                {usingOwnImage && image && <img src={image.src} alt="" />}
+                <span className="upload-label">
+                  <Upload size={16} />
+                  {usingOwnImage ? '换图' : '上传'}
+                </span>
               </button>
+              {SAMPLES.map((sample) => (
+                <button
+                  key={sample.id}
+                  type="button"
+                  className={`image-tile ${sampleId === sample.id ? 'active' : ''}`}
+                  onClick={() => void handleSampleClick(sample.id)}
+                  disabled={imageLoading}
+                  aria-pressed={sampleId === sample.id}
+                  aria-label={sample.id === 'me' ? sample.name : `示例图片：${sample.name}`}
+                  title={sample.name}
+                >
+                  <img src={sample.src} alt="" />
+                </button>
+              ))}
             </div>
-            <p className="side-note">
-              你收集的封面参考都在这里，点开可以看大图，或一键设为底图。
-            </p>
+            <p className="note">也可以把图片拖到封面上，或直接粘贴</p>
+
+            <div className="tones" role="group" aria-label="色调">
+              {TONES.map((tone) => (
+                <button
+                  key={tone.id}
+                  type="button"
+                  className={`tone ${state.tone === tone.id ? 'active' : ''}`}
+                  onClick={() => update({ tone: tone.id })}
+                  aria-pressed={state.tone === tone.id}
+                >
+                  {tone.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="sliders">
+              <SliderRow
+                id="adj-zoom"
+                label="放大"
+                min={1}
+                max={2}
+                value={state.imageZoom}
+                display={`${state.imageZoom.toFixed(2)}×`}
+                onChange={(imageZoom) => update({ imageZoom })}
+              />
+              <SliderRow
+                id="adj-x"
+                label="左右"
+                min={-1}
+                max={1}
+                origin={0}
+                value={state.imageX}
+                display={`${Math.round(state.imageX * 100)}`}
+                onChange={(imageX) => update({ imageX })}
+              />
+              <SliderRow
+                id="adj-y"
+                label="上下"
+                min={-1}
+                max={1}
+                origin={0}
+                value={state.imageY}
+                display={`${Math.round(state.imageY * 100)}`}
+                onChange={(imageY) => update({ imageY })}
+              />
+              <SliderRow
+                id="adj-dim"
+                label="压暗"
+                min={0}
+                max={0.6}
+                value={state.dim}
+                display={`${Math.round(state.dim * 100)}%`}
+                onChange={(dim) => update({ dim })}
+              />
+            </div>
+            <p className="note">移不动的时候，先放大一点</p>
           </section>
         </aside>
 
-        {/* ------------------------------ 中间：画布 ------------------------------ */}
+        {/* ------------------------------ 中间：封面 ------------------------------ */}
         <main
           className={`stage ${dragging ? 'is-dragging' : ''}`}
           onDragEnter={handleDragEnter}
@@ -716,44 +593,60 @@ export default function App() {
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
         >
-          <div className="stage-head">
-            <div className="stage-heading">
-              <span className="stage-index">0{activeIndex + 1}</span>
-              <div>
-                <h1>
-                  {activeMeta.name}
-                  <span className="stage-en">{activeMeta.en}</span>
-                </h1>
-                <p>{activeMeta.description}</p>
-              </div>
-            </div>
-            <div className="stage-specs">
-              <span className="spec-chip">3:4 竖版</span>
-              <span className="spec-chip">1242 × 1656 px</span>
-            </div>
+          <div className="view-switch" role="group" aria-label="预览方式">
+            <button
+              type="button"
+              className={view === 'cover' ? 'active' : ''}
+              onClick={() => setView('cover')}
+              aria-pressed={view === 'cover'}
+            >
+              封面
+            </button>
+            <button
+              type="button"
+              className={view === 'feed' ? 'active' : ''}
+              onClick={() => setView('feed')}
+              aria-pressed={view === 'feed'}
+            >
+              信息流效果
+            </button>
           </div>
 
           <div className="canvas-wrap" ref={canvasWrapRef}>
             <button
               type="button"
-              className="stage-nav prev"
+              className="stage-nav"
               onClick={() => cycleScheme(-1)}
-              aria-label="上一版方案"
+              aria-label="上一版"
+              title="上一版（键盘 ←）"
             >
-              <ChevronLeft size={20} />
+              <ChevronLeft size={22} />
             </button>
 
             <div
-              className="canvas-frame"
-              style={{ width: frameBox.width, height: frameBox.height }}
+              className={`canvas-frame ${view === 'feed' ? 'is-feed' : ''}`}
+              style={
+                view === 'feed'
+                  ? { width: Math.round((frameBox.height * 390) / 712), height: frameBox.height }
+                  : { width: frameBox.width, height: frameBox.height }
+              }
             >
-              <CoverCanvas
-                state={state}
-                scheme={state.scheme}
-                palette={activePalette}
-                image={image?.el ?? null}
-                outputWidth={1242}
-              />
+              {view === 'feed' ? (
+                <FeedPreview
+                  state={state}
+                  palette={activePalette}
+                  image={image?.el ?? null}
+                  height={frameBox.height}
+                />
+              ) : (
+                <CoverCanvas
+                  state={state}
+                  scheme={state.scheme}
+                  palette={activePalette}
+                  image={image?.el ?? null}
+                  outputWidth={1242}
+                />
+              )}
               {imageLoading && (
                 <div className="canvas-loading">
                   <Loader2 size={22} className="spin" />
@@ -770,101 +663,73 @@ export default function App() {
 
             <button
               type="button"
-              className="stage-nav next"
+              className="stage-nav"
               onClick={() => cycleScheme(1)}
-              aria-label="下一版方案"
+              aria-label="下一版"
+              title="下一版（键盘 →）"
             >
-              <ChevronRight size={20} />
+              <ChevronRight size={22} />
             </button>
           </div>
 
-          <div className="stage-foot">
-            <span>
-              <MousePointerClick size={14} />
-              点击右侧卡片切换方案
-            </span>
-            <span className="dot">·</span>
-            <span>键盘 ← → 也能切换</span>
-            <span className="dot">·</span>
-            <span>导出为 1242 × 1656 PNG</span>
-          </div>
-        </main>
-
-        {/* ------------------------------ 右侧：五版方案 ------------------------------ */}
-        <aside className="panel right" aria-label="封面方案选择">
-          <div className="right-head">
-            <div>
-              <div className="eyebrow">COVER OPTIONS</div>
-              <h2>选一版封面</h2>
-            </div>
-            <span className="count-pill">5 选 1</span>
+          <div className="scheme-row" role="group" aria-label="版式">
+            {[PLAIN_SCHEME, ...SCHEMES].map((scheme) => (
+              <button
+                key={scheme.id}
+                type="button"
+                className={`scheme-chip ${state.scheme === scheme.id ? 'active' : ''}`}
+                onClick={() => update({ scheme: scheme.id })}
+                aria-pressed={state.scheme === scheme.id}
+                title={scheme.tagline}
+              >
+                {scheme.name}
+              </button>
+            ))}
+            <button type="button" className="scheme-chip" onClick={() => setCompareOpen(true)}>
+              <LayoutGrid size={15} />
+              并排对比
+            </button>
           </div>
 
-          <div className="scheme-list">
-            {SCHEMES.map((scheme, index) => {
-              const active = state.scheme === scheme.id;
+          <div className="palettes" role="group" aria-label="配色">
+            {PALETTES.map((palette) => {
+              const active = state.paletteId === palette.id;
               return (
                 <button
-                  key={scheme.id}
+                  key={palette.id}
                   type="button"
-                  className={`scheme-card ${active ? 'active' : ''}`}
-                  onClick={() => update({ scheme: scheme.id })}
+                  className={`palette ${active ? 'active' : ''}`}
+                  onClick={() => update({ paletteId: palette.id })}
                   aria-pressed={active}
                 >
-                  <span className="scheme-thumb">
-                    <CoverCanvas
-                      state={state}
-                      scheme={scheme.id}
-                      palette={activePalette}
-                      image={image?.el ?? null}
-                      outputWidth={324}
-                    />
+                  <span className="palette-swatch" aria-hidden="true">
+                    <i style={{ background: palette.bg }} />
+                    <i style={{ background: palette.accent }} />
+                    <i style={{ background: palette.ink }} />
                   </span>
-                  <span className="scheme-info">
-                    <span className="scheme-top">
-                      <span className="scheme-no">0{index + 1}</span>
-                      {index === 0 && !active && <span className="rec-tag">推荐</span>}
-                      {active && (
-                        <span className="scheme-current">
-                          <Check size={11} />
-                          当前
-                        </span>
-                      )}
-                    </span>
-                    <span className="scheme-name">{scheme.name}</span>
-                    <span className="scheme-desc">{scheme.tagline}</span>
-                    <span className="scheme-fit">{scheme.fit}</span>
-                  </span>
+                  {palette.name}
                 </button>
               );
             })}
           </div>
+        </main>
 
-          <div className="right-foot">
+        {/* ------------------------------ 右侧：参考封面 ------------------------------ */}
+        <aside className="ref-side" aria-label="参考封面">
+          {REFERENCES.map((reference) => (
             <button
+              key={reference.id}
               type="button"
-              className="btn dark full"
-              onClick={() => setCompareOpen(true)}
+              className="ref-side-item"
+              onClick={() => openReference(reference.id)}
+              title={reference.title}
             >
-              <LayoutGrid size={16} />
-              并排对比 5 版
+              <img src={reference.src} alt={reference.title} loading="lazy" />
             </button>
-            <button
-              type="button"
-              className="link-btn"
-              onClick={handleExportAll}
-              disabled={exportingAnything || imageLoading || !image}
-            >
-              {exporting === 'all' ? (
-                <Loader2 size={14} className="spin" />
-              ) : (
-                <Package size={14} />
-              )}
-              {exporting === 'all' ? '正在打包 5 版…' : '一次下载全部 5 张 (ZIP)'}
-            </button>
-          </div>
+          ))}
         </aside>
       </div>
+      )}
 
       {compareOpen && (
         <CompareModal
@@ -879,17 +744,6 @@ export default function App() {
           }}
           onExportScheme={handleExportScheme}
           onExportAll={handleExportAll}
-        />
-      )}
-
-      {referencesOpen && (
-        <ReferenceModal
-          references={REFERENCES}
-          initialId={refInitialId}
-          onClose={closeReferences}
-          onUse={(reference) => {
-            void applyReference(reference);
-          }}
         />
       )}
 

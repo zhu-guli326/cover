@@ -78,5 +78,5 @@ export async function exportAllCovers(
     type: 'blob',
     compression: 'STORE',
   });
-  downloadBlob(zipBlob, `小红书封面_5版方案_${baseName}.zip`);
+  downloadBlob(zipBlob, `小红书封面_全部版式_${baseName}.zip`);
 }

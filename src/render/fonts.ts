@@ -1,3 +1,5 @@
+import { loadPortrait } from '../lib/portrait';
+
 export const FONT_SERIF = '"Noto Serif SC", "Songti SC", "STSong", serif';
 export const FONT_SANS = '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif';
 export const FONT_DISPLAY = '"DM Sans Variable", "Noto Sans SC", sans-serif';
@@ -28,6 +30,7 @@ let loadedSample = '';
  * 在绘制 / 导出前用实际文案主动触发一次字体加载，避免首帧回退字体。
  */
 export async function ensureCoverFonts(sample: string): Promise<void> {
+  await loadPortrait();
   const text = `${sample}${FALLBACK_SAMPLE}`;
   if (typeof document === 'undefined' || !('fonts' in document)) return;
   try {

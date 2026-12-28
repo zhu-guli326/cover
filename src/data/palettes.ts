@@ -2,6 +2,21 @@ import type { Palette, SchemeId, SchemeMeta, ToneId } from '../types';
 
 export const PALETTES: Palette[] = [
   {
+    id: 'lime',
+    name: '荧光黄',
+    en: 'LIME',
+    bg: '#F7F7F5',
+    ink: '#0A0A0B',
+    muted: '#55555C',
+    paper: '#FFFFFF',
+    accent: '#EAF53B',
+    onAccent: '#0A0A0B',
+    accent2: '#2F62F0',
+    onAccent2: '#FFFFFF',
+    glow: '#EAF53B',
+    photoText: '#FFFFFF',
+  },
+  {
     id: 'butter',
     name: '奶油杏',
     en: 'BUTTER',
@@ -95,6 +110,22 @@ export const PALETTES: Palette[] = [
 
 export const SCHEMES: SchemeMeta[] = [
   {
+    id: 'person',
+    name: '人物出镜',
+    en: 'PERSON',
+    tagline: '固定出镜，手指标题',
+    description: '抠好的自画像固定在下方，标题在头顶；换了图片，图片会变成背景。',
+    fit: '教程 · 干货 · 系列封面',
+  },
+  {
+    id: 'highlight',
+    name: '高亮大字',
+    en: 'HIGHLIGHT',
+    tagline: '荧光块高亮，一眼看清',
+    description: '图片铺满，粗体大字压在上方，标题最后一行用荧光块高亮，副标题放进底部白条。',
+    fit: '教程 · 干货 · 人物出镜',
+  },
+  {
     id: 'editorial',
     name: '杂志封面',
     en: 'EDITORIAL',
@@ -136,9 +167,19 @@ export const SCHEMES: SchemeMeta[] = [
   },
 ];
 
+/** 不叠加任何文字和装饰：参考封面设为底图时默认用它，保证原图完整 */
+export const PLAIN_SCHEME: SchemeMeta = {
+  id: 'plain',
+  name: '保留原图',
+  en: 'PLAIN',
+  tagline: '不加文字，原样输出',
+  description: '只放图片，不叠加任何文字和装饰。',
+  fit: '参考封面 · 成品图',
+};
+
 export const SCHEME_IDS: SchemeId[] = SCHEMES.map((s) => s.id);
 
-export const SCHEME_MAP: Record<SchemeId, SchemeMeta> = SCHEMES.reduce(
+export const SCHEME_MAP: Record<SchemeId, SchemeMeta> = [PLAIN_SCHEME, ...SCHEMES].reduce(
   (acc, s) => {
     acc[s.id] = s;
     return acc;

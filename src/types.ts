@@ -1,7 +1,7 @@
 export const COVER_WIDTH = 1242;
 export const COVER_HEIGHT = 1656;
 
-export type SchemeId = 'editorial' | 'bold' | 'gallery' | 'collage' | 'film';
+export type SchemeId = 'plain' | 'person' | 'highlight' | 'editorial' | 'bold' | 'gallery' | 'collage' | 'film';
 export type ToneId = 'original' | 'warm' | 'film' | 'cool' | 'mono' | 'fade';
 
 export interface CoverState {
